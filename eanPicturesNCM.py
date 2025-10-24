@@ -12,8 +12,9 @@ def get_ncm_from_ean(ean_code):
         prod = db[ean_code]
         ncm = prod.get("NCM")
         desc = prod.get("DESC")
+        cest = prod.get("CEST")
         onshelf = True # Variavel que valida se informação já está em cache
-        return ncm, desc, onshelf
+        return ncm, desc, cest, onshelf
 
     try:
         response = requests.get(url, timeout=10)
@@ -21,17 +22,17 @@ def get_ncm_from_ean(ean_code):
         data = response.json()
         onshelf = False
         if data.get("Status") == "200" and "Ncm" in data:
-            return data["Ncm"], data["Nome"], onshelf
+            return data["Ncm"], data["Nome"], data["Cest_Codigo"], onshelf
         elif data.get("Status") == "404":
-            return "NCM_NAO_ENCONTRADO", "DESCRICAO_NAO_ENCONTRADO", onshelf
+            return "NCM_NAO_ENCONTRADO", "DESCRICAO_NAO_ENCONTRADA", "CEST_NAO_ENCONTRADO", onshelf
         else:
-            return "ERRO_API", "ERRO_API", onshelf
+            return "ERRO_API", "ERRO_API", "ERRO_API", onshelf
     except requests.exceptions.RequestException as e:
         print(f"Erro ao consultar EAN {ean_code}: {e}")
-        return "ERRO_CONEXAO", "ERRO_CONEXAO",
+        return "ERRO_CONEXAO", "ERRO_CONEXAO", "ERRO_API", onshelf
     except json.JSONDecodeError:
         print(f"Erro ao decodificar JSON para EAN {ean_code}: {response.text}")
-        return "ERRO_JSON", "ERRO_JSON"
+        return "ERRO_JSON", "ERRO_JSON", "ERRO_JSON", onshelf
     
 #Função que lê o arquivo excel e gera outro arquivo com as consultas realizadas
 def process_excel_file(input_file, output_file):
@@ -61,42 +62,50 @@ def process_excel_file(input_file, output_file):
         df['DESC_API'] = None
         df['DESC_API'] = df['DESC_API'].astype(str)
 
+    # Inicializa a coluna CEST_API se não existir
+    if 'CEST_API' not in df.columns:
+        df['CEST_API'] = None
+        df['CEST_API'] = df['CEST_API'].astype(str)
+
     for index, row in df.iterrows():
         ean_code = row['Codigo']
         if pd.isna(ean_code) or ean_code.strip() == '':
             df.at[index, 'NCM_API'] = 'EAN_VAZIO'
             df.at[index, 'DESC_API'] = 'EAN_VAZIO'
+            df.at[index, 'CEST_API'] = 'EAN_VAZIO'
             continue
         
         # Verifica se o NCM_API é valido
-        if len(ean_code) < 8:
+        if len(ean_code) < 8 :
             df.at[index, 'NCM_API'] = 'EAN_INVALIDO'
             df.at[index, 'DESC_API'] = 'EAN_INVALIDO'
+            df.at[index, 'CEST_API'] = 'EAN_INVALIDO'
             continue
 
         # Verifica se o NCM_API já foi preenchido para evitar consultas repetidas
         if pd.isna(row['NCM_API']) or row['NCM_API'] == 'None':
-            ncm, desc, onshelf = get_ncm_from_ean(ean_code)
+            ncm, desc, cest, onshelf = get_ncm_from_ean(ean_code)
 
             if onshelf == False and ncm != "NCM_NAO_ENCONTRADO":
-                db[ean_code] = {'NCM': ncm, 'DESC':desc}
+                db[ean_code] = {'NCM': ncm, 'DESC':desc, 'CEST':cest}
             
             df.at[index, 'NCM_API'] = ncm
             df.at[index, 'DESC_API'] = desc
-            print(f"{index + 1} - EAN: {ean_code}, NCM_API: {ncm}, DESC: {desc}")
+            df.at[index, 'CEST_API'] = cest
+            print(f"{index + 1} - EAN: {ean_code}, NCM_API: {ncm}, DESC: {desc}, CEST: {cest}")
         else:
             print(f"EAN: {ean_code}, NCM_API já preenchido: {row['NCM_API']}")
 
     try:
         df['NCM_API'] = df['NCM_API'].str.zfill(8) 
+        df['CEST_API'] = df['CEST_API'].str.zfill(7) 
         df.to_excel(output_file, index=False)
         print(f"Arquivo processado salvo como {output_file}")
     except Exception as e:
         print(f"Erro ao salvar o arquivo Excel: {e}")
 
 if __name__ == "__main__":
-    
-    db = shelve.open(".\cache\ean_ncm.dat")
+    db = shelve.open("ean_ncm")
     if db == '':
         db = {[{}]}
 
